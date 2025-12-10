@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Energy-Efficient CPU Scheduler — Prototype</title>
+<style>
+  :root{
+    --bg:#0f1724; --card:#0b1220; --muted:#9aa7c7; --accent:#57b0ff; --accent2:#7be3a8;
+    --glass: rgba(255,255,255,0.03);
+    --mono: "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0;
+    font-family:var(--mono);
+    background:linear-gradient(180deg,#081021 0%, #071424 60%);
+    color:#e6eef8;
+    padding:28px;
+  }
+  header{display:flex;gap:16px;align-items:center;margin-bottom:18px}
+  header h1{margin:0;font-size:20px;letter-spacing:0.3px}
+  .container{display:grid;grid-template-columns:360px 1fr;gap:20px}
+  .card{background:var(--card);padding:16px;border-radius:10px;box-shadow:0 6px 18px rgba(2,6,23,0.6)}
+  .muted{color:var(--muted);font-size:13px}
+  label{display:block;font-size:13px;margin-bottom:6px;color:var(--muted)}
+  input[type="number"], input[type="text"]{width:100%;padding:8px;border-radius:6px;border:1px solid rgba(255,255,255,0.04);background:var(--glass);color:inherit}
+  .row{display:flex;gap:8px}
+  .row > *{flex:1}
+  button{
+    background:linear-gradient(90deg,var(--accent),#3bb0ff);
+    border:0;padding:10px 12px;border-radius:8px;color:#022036;font-weight:600;cursor:pointer;
+  }
+  .btn-ghost{background:transparent;border:1px solid rgba(255,255,255,0.05);color:var(--muted);padding:8px 10px;border-radius:8px}
+  .process-list{margin-top:12px;max-height:340px;overflow:auto}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  th,td{padding:8px 6px;text-align:left;border-bottom:1px dashed rgba(255,255,255,0.03)}
+  th{font-size:12px;color:var(--muted)}
+  .gantt-wrap{background:linear-gradient(180deg, rgba(255,255,255,0.02), transparent);padding:12px;border-radius:8px;min-height:100px}
+  .gantt{display:flex;align-items:center;height:56px;gap:6px}
+  .task{
+    height:34px;border-radius:6px;padding:6px 8px;color:#022036;font-weight:700;display:flex;align-items:center;justify-content:center;
+  }
+  .task.small{font-size:12px}
+  .metrics{display:flex;gap:12px;margin-top:12px;flex-wrap:wrap}
+  .metric{background:rgba(255,255,255,0.02);padding:10px;border-radius:8px;min-width:140px}
+  .sample{margin-top:12px;color:var(--muted);font-size:13px}
+  footer{margin-top:18px;color:var(--muted);font-size:13px}
+  .controls{display:flex;gap:8px;align-items:center;margin-top:8px}
+  .accent2{background:linear-gradient(90deg,var(--accent2),#6de9b8);color:#022036}
+  /* responsive */
+  @media (max-width:880px){
+    .container{grid-template-columns:1fr}
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Energy-Efficient CPU Scheduler — Prototype</h1>
+  <div class="muted">SJF (non-preemptive) + DVFS energy model</div>
+</header>
+
+<div class="container">
+  <!-- Left: Input card -->
+  <div class="card">
+    <h3 style="margin:0 0 8px 0">Process Input</h3>
+    <div class="muted">Add processes (arrival time, burst time). Names auto-generated.</div>
+
+    <div style="margin-top:12px">
+      <label>Arrival time</label>
+      <input id="arrival" type="number" min="0" value="0" />
+    </div>
+    <div style="margin-top:8px">
+      <label>Burst time</label>
+      <input id="burst" type="number" min="1" value="3" />
+    </div>
+
+    <div class="controls">
+      <button id="addBtn">Add Process</button>
+      <button id="sampleBtn" class="btn-ghost">Load Sample</button>
+      <button id="clearBtn" class="btn-ghost">Clear</button>
+    </div>
+
+    <div class="process-list card" style="margin-top:12px;padding:10px;">
+      <table id="procTable">
+        <thead><tr><th>#</th><th>Arrival</th><th>Burst</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+
+    <div style="margin-top:10px" class="row">
+      <button id="runBtn" class="accent2">Run Scheduler</button>
+      <button id="exportBtn" class="btn-ghost">Export CSV</button>
+    </div>
+
+    <div class="sample">
+      <strong>Sample input format</strong><br>
+      4 processes example: (0,4), (1,2), (2,7), (3,3)
+    </div>
+  </div>
+
+  <!-- Right: Output card -->
+  <div class="card">
+    <h3 style="margin:0 0 8px 0">Results</h3>
+    <div id="resultsArea" class="muted">No run yet. Add processes and click <strong>Run Scheduler</strong>.</div>
+
+    <div style="margin-top:12px">
+      <div class="gantt-wrap">
+        <div id="gantt" class="gantt"></div>
+      </div>
+
+      <div class="metrics" id="metrics"></div>
+
+      <div style="margin-top:12px">
+        <h4 style="margin:6px 0">Process Table</h4>
+        <div style="overflow:auto;max-height:220px">
+          <table id="resultTable">
+            <thead><tr><th>PID</th><th>Arrival</th><th>Burst</th><th>Start</th><th>Finish</th><th>Waiting</th><th>Turnaround</th><th>Energy</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <footer>Energy model used: <em>E = f × burst²</em>. Frequency mapping: burst ≤3 → 1.0, ≤6 → 0.7, else 0.5</footer>
+  </div>
+</div>
+
+<script>
+/*
+  Prototype JS logic:
+  - Manage processes list
+  - On Run -> simulate non-preemptive SJF with arrival times
+  - DVFS mapping and energy compute
+  - Render Gantt and metrics
+*/
+
+let procs = [];
+let nextId = 1;
+
+const arrivalInput = document.getElementById('arrival');
+const burstInput = document.getElementById('burst');
+const addBtn = document.getElementById('addBtn');
+const runBtn = document.getElementById('runBtn');
+const clearBtn = document.getElementById('clearBtn');
+const sampleBtn = document.getElementById('sampleBtn');
+const procTableBody = document.querySelector('#procTable tbody');
+const resultTableBody = document.querySelector('#resultTable tbody');
+const ganttEl = document.getElementById('gantt');
+const metricsEl = document.getElementById('metrics');
+const resultsArea = document.getElementById('resultsArea');
+const exportBtn = document.getElementById('exportBtn');
+
+function renderProcList(){
+  procTableBody.innerHTML = '';
+  procs.forEach(p => {
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>${p.id}</td><td>${p.arrival}</td><td>${p.burst}</td>
+      <td><button data-id="${p.id}" style="padding:4px 6px;border-radius:6px;border:0;background:#ff6b6b;cursor:pointer;color:#041826">Del</button></td>`;
+    procTableBody.appendChild(tr);
+  });
+  procTableBody.querySelectorAll('button').forEach(btn=>{
+    btn.onclick = ()=> {
+      const id = Number(btn.getAttribute('data-id'));
+      procs = procs.filter(x=>x.id!==id);
+      renderProcList();
+    };
+  });
+}
+
+addBtn.onclick = ()=>{
+  const arrival = Number(arrivalInput.value);
+  const burst = Number(burstInput.value);
+  if (!Number.isInteger(arrival) || !Number.isInteger(burst) || burst<=0 || arrival<0){
+    alert('Please enter valid non-negative arrival and positive integer burst.');
+    return;
+  }
+  procs.push({id: nextId++, arrival, burst});
+  renderProcList();
+};
+
+clearBtn.onclick = ()=>{
+  procs = []; nextId = 1;
+  renderProcList();
+  clearResults();
+};
+
+sampleBtn.onclick = ()=>{
+  procs = [
+    {id: nextId++, arrival:0, burst:4},
+    {id: nextId++, arrival:1, burst:2},
+    {id: nextId++, arrival:2, burst:7},
+    {id: nextId++, arrival:3, burst:3},
+  ];
+  renderProcList();
+};
+
+exportBtn.onclick = ()=>{
+  if (!procs.length){ alert('No processes to export'); return; }
+  const rows = [['id','arrival','burst'], ...procs.map(p=>[p.id,p.arrival,p.burst])];
+  const csv = rows.map(r=>r.join(',')).join('\n');
+  const blob = new Blob([csv], {type:'text/csv'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = 'processes.csv'; a.click();
+  URL.revokeObjectURL(url);
+};
+
+/* DVFS and energy model */
+function getFrequency(burst){
+  if (burst <= 3) return 1.0;
+  if (burst <= 6) return 0.7;
+  return 0.5;
+}
+function computeEnergy(freq, burst){
+  return +(freq * burst * burst).toFixed(3);
+}
+
+/* Scheduler: non-preemptive SJF with arrival times */
+function runScheduler(processes){
+  // Work on a copy
+  let list = processes.map(p => ({...p}));
+  // sort by arrival initially
+  list.sort((a,b)=>a.arrival - b.arrival || a.id - b.id);
+  let currentTime = 0;
+  const completed = [];
+
+  while (list.length > 0){
+    // find available
+    const avail = list.filter(x => x.arrival <= currentTime);
+    if (avail.length === 0){
+      currentTime++;
+      continue;
+    }
+    // pick shortest burst among available (tie-breaker: earlier arrival then id)
+    avail.sort((a,b)=> a.burst - b.burst || a.arrival - b.arrival || a.id - b.id);
+    const sel = avail[0];
+    // remove selected from list
+    list = list.filter(x => x.id !== sel.id);
+    const start = currentTime;
+    const finish = start + sel.burst;
+    const freq = getFrequency(sel.burst);
+    const energy = computeEnergy(freq, sel.burst);
+    completed.push({...sel, start, finish, energy});
+    currentTime = finish;
+  }
+  return completed;
+}
+
+/* Render results */
+function clearResults(){
+  ganttEl.innerHTML = '';
+  resultTableBody.innerHTML = '';
+  metricsEl.innerHTML = '';
+  resultsArea.textContent = 'No run yet. Add processes and click Run Scheduler.';
+}
+
+runBtn.onclick = ()=>{
+  if (!procs.length){ alert('Add processes first'); return; }
+  // run
+  const completed = runScheduler(procs);
+  // compute totals
+  let totalWT = 0, totalTT = 0, totalEnergy = 0;
+  completed.forEach(p => {
+    const wt = p.start - p.arrival;
+    const tt = p.finish - p.arrival;
+    totalWT += wt; totalTT += tt; totalEnergy += p.energy;
+  });
+  const avgWT = +(totalWT / completed.length).toFixed(3);
+  const avgTT = +(totalTT / completed.length).toFixed(3);
+  totalEnergy = +totalEnergy.toFixed(3);
+
+  // render gantt (proportional widths)
+  ganttEl.innerHTML = '';
+  const totalDuration = completed[completed.length-1].finish || 1;
+  completed.forEach(p=>{
+    const widthPct = Math.max((p.burst / totalDuration) * 100, 4);
+    const color = (p.burst <= 3) ? '#7be3a8' : (p.burst <= 6 ? '#57b0ff' : '#ffd166');
+    const div = document.createElement('div');
+    div.className = 'task small';
+    div.style.width = `calc(${widthPct}% - 6px)`;
+    div.style.background = color;
+    div.textContent = `P${p.id}`;
+    div.title = `P${p.id} | burst ${p.burst} | start ${p.start} | finish ${p.finish}`;
+    ganttEl.appendChild(div);
+  });
+
+  // render table
+  resultTableBody.innerHTML = '';
+  completed.forEach(p=>{
+    const wt = p.start - p.arrival;
+    const tt = p.finish - p.arrival;
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td>P${p.id}</td><td>${p.arrival}</td><td>${p.burst}</td>
+      <td>${p.start}</td><td>${p.finish}</td><td>${wt}</td><td>${tt}</td><td>${p.energy}</td>`;
+    resultTableBody.appendChild(tr);
+  });
+
+  // metrics
+  metricsEl.innerHTML = '';
+  const mk = (title, val) => {
+    const d = document.createElement('div');
+    d.className = 'metric';
+    d.innerHTML = `<div style="font-size:13px;color:var(--muted)">${title}</div><div style="font-weight:700;margin-top:6px">${val}</div>`;
+    return d;
+  };
+  metricsEl.appendChild(mk('Avg Waiting Time', avgWT));
+  metricsEl.appendChild(mk('Avg Turnaround Time', avgTT));
+  metricsEl.appendChild(mk('Total Energy', totalEnergy));
+
+  resultsArea.textContent = `Completed ${completed.length} processes. Total duration: ${totalDuration}`;
+};
+
+/* initialize */
+clearResults();
+</script>
+</body>
+</html>
